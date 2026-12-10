@@ -82,7 +82,7 @@ Panel {
     function toggle(): void { root.toggle() }
     function toggleMute(): string { camera.toggleMute(); return "ok" }
     function status(): string { return camera.connection }
-    function resetDefaults(): string { camera.resetDefaults(); return camera.view.controls ? "ok" : camera.connection }
+    function resetDefaults(): string { return camera.resetDefaults() }
   }
 
   BarIconButton {

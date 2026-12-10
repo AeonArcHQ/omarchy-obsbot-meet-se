@@ -1,8 +1,11 @@
 import importlib.machinery
 import importlib.util
+import signal
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader("obsbot_xu", str(ROOT / "obsbot-xu"))
@@ -71,6 +74,31 @@ class RunTest(unittest.TestCase):
     def test_unknown_command_is_a_usage_error(self):
         self.assertFailsWith("usage", ["reboot"])
         self.assertFailsWith("usage", ["set"])
+
+
+class QueryTimeoutTest(unittest.TestCase):
+    # A camera that stopped answering blocks in the ioctl. Service.qml stops a
+    # stuck v4l2-ctl; this helper stops its own XU query the same way, so the
+    # process exits and the next poll can start.
+    def test_stalled_ioctl_is_stopped_and_closes_the_device(self):
+        def never_returns(*_args):
+            time.sleep(5)
+
+        closed = []
+
+        def close(fd):
+            # The alarm must be disarmed before close, or it could skip it.
+            closed.append(signal.getitimer(signal.ITIMER_REAL)[0])
+
+        started = time.monotonic()
+        with mock.patch.object(obsbot_xu.os, "open", return_value=0), \
+                mock.patch.object(obsbot_xu.os, "close", side_effect=close), \
+                mock.patch.object(obsbot_xu.fcntl, "ioctl", side_effect=never_returns):
+            with self.assertRaises(obsbot_xu.TransportError) as caught:
+                obsbot_xu.query("/dev/video2", obsbot_xu.UVC_GET_CUR, timeout=0.05)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(closed, [0.0])
 
 
 if __name__ == "__main__":
