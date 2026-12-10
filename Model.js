@@ -118,13 +118,46 @@ function availability(connection, status) {
   }
 }
 
-// Whether a poll should read the image controls. The first closed-panel polls
-// read too, so the panel opens with the controls already there; once a
-// --list-ctrls run has succeeded (even if the camera reports none), a closed
-// panel can skip the ioctl. A write owns the controls until it finishes,
-// because the read-back would undo the value the panel already shows.
-function readsControls(active, controlsKnown, writing) {
-  return !writing && (active || !controlsKnown)
+// A camera that stops answering can leave `v4l2-ctl --list-ctrls` blocked in
+// an ioctl forever. Service.qml stops it after this many milliseconds.
+var CONTROL_READ_DEADLINE = 4000
+
+// Whether a control read that started at `startedAt` has outlived the
+// deadline. 0 means no read is running.
+function controlReadTimedOut(startedAt, now) {
+  return startedAt > 0 && now - startedAt >= CONTROL_READ_DEADLINE
+}
+
+// Whether a finished read stopped at its deadline: either the watchdog recorded
+// it, `timeout` reports 124, or `--kill-after` sent SIGKILL (137).
+function controlReadStopped(stopped, exitCode) {
+  return stopped === true || exitCode === 124 || exitCode === 137
+}
+
+// Only a deadline stop marks the controls failed. Any other non-zero exit is
+// the base behaviour: the last controls stay usable.
+function controlReadFailed(stopped, exitCode) {
+  return exitCode !== 0 && stopped === true
+}
+
+// A late exit of a killed read must not end the read that replaced it.
+function controlReadIsCurrent(readId, activeId) {
+  return readId > 0 && readId === activeId
+}
+
+// Whether a poll should start a control read. `reading` is true from the start
+// until onExited, even after a deadline stop asked the process to die, so a
+// stuck process is never restarted. A pending factory reset keeps reading with
+// a closed panel.
+function startsControlRead(reading, writing, active, controlsKnown, resetPending) {
+  return !reading && !writing && (resetPending || active || !controlsKnown)
+}
+
+// What the reset IPC call answers. A reset queued behind a failed or stopping
+// read is pending, not ready.
+function resetAnswer(controls, resetPending, connection) {
+  if (resetPending) return "pending"
+  return controls ? "ok" : connection
 }
 
 // Parse `v4l2-ctl --list-ctrls` into { name: { type, min, max, step,

@@ -151,29 +151,97 @@ TestCase {
   // A write shows its value at once; reading it back before the camera applies
   // it would replace that value with the stale one, so the read waits.
   function test_reading_controls_waits_for_writes() {
-    compare(Model.readsControls(true, true, true), false)
-    compare(Model.readsControls(true, false, true), false)
-    compare(Model.readsControls(false, false, true), false)
-    compare(Model.readsControls(false, true, true), false)
+    compare(Model.startsControlRead(false, true, true, true, false), false)
+    compare(Model.startsControlRead(false, true, false, false, true), false)
+    compare(Model.startsControlRead(false, true, false, true, false), false)
   }
 
   // While the panel is open a poll reads every time, so controls changed
   // outside the panel show without reopening it.
   function test_open_panel_reads_controls() {
-    compare(Model.readsControls(true, true, false), true)
-    compare(Model.readsControls(true, false, false), true)
+    compare(Model.startsControlRead(false, false, true, true, false), true)
+    compare(Model.startsControlRead(false, false, true, false, false), true)
   }
 
   // The first panel open used to show empty IMAGE/zoom sections until a read
   // landed; a closed poll must fetch the controls once the device is known.
   function test_closed_panel_reads_controls_until_one_read_succeeds() {
-    compare(Model.readsControls(false, false, false), true)
+    compare(Model.startsControlRead(false, false, false, false, false), true)
   }
 
   // After a successful `--list-ctrls`, closed-panel polls skip the ioctl, as
   // before; an empty successful read still counts as known.
   function test_closed_panel_skips_controls_after_a_read() {
-    compare(Model.readsControls(false, true, false), false)
+    compare(Model.startsControlRead(false, false, false, true, false), false)
+  }
+
+  // A read that is still running is never restarted, even after the watchdog
+  // asked it to die; onExited starts the pending one.
+  function test_running_control_read_is_never_restarted() {
+    compare(Model.startsControlRead(true, false, true, true, false), false)
+    compare(Model.startsControlRead(true, false, false, false, true), false)
+  }
+
+  // A camera that stops answering can leave v4l2-ctl blocked forever. The read
+  // is stopped at the deadline; the next poll can start a fresh one.
+  function test_stalled_control_read_stops_at_the_deadline_and_the_next_starts() {
+    compare(Model.controlReadTimedOut(0, 999999), false)
+    compare(Model.controlReadTimedOut(1000, 1000 + Model.CONTROL_READ_DEADLINE - 1), false)
+    compare(Model.controlReadTimedOut(1000, 1000 + Model.CONTROL_READ_DEADLINE), true)
+
+    // Once onExited cleared the reading flag, the next poll reads again.
+    compare(Model.startsControlRead(false, false, true, true, false), true)
+    // A write still owns the controls while it runs.
+    compare(Model.startsControlRead(false, true, true, true, false), false)
+  }
+
+  // A deadline stop is recorded by the watchdog field, or seen as `timeout`
+  // (124) or `--kill-after` (137); other non-zero exits are not deadline stops.
+  function test_deadline_stop_is_recognised_by_field_or_exit_code() {
+    compare(Model.controlReadStopped(true, 0), true)
+    compare(Model.controlReadStopped(false, 124), true)
+    compare(Model.controlReadStopped(false, 137), true)
+    compare(Model.controlReadStopped(false, 143), false)
+    compare(Model.controlReadStopped(false, 1), false)
+  }
+
+  // Only a deadline stop marks the controls failed; any other non-zero exit
+  // leaves the last controls usable, as before the deadline.
+  function test_only_a_deadline_stop_marks_the_controls_failed() {
+    compare(Model.controlReadFailed(true, 124), true)
+    compare(Model.controlReadFailed(true, 137), true)
+    compare(Model.controlReadFailed(false, 1), false)
+    compare(Model.controlReadFailed(false, 2), false)
+    compare(Model.controlReadFailed(true, 0), false)
+  }
+
+  // A late onExited of a killed read must not clear the newer read's fields.
+  function test_a_late_exit_does_not_end_a_newer_read() {
+    compare(Model.controlReadIsCurrent(3, 3), true)
+    compare(Model.controlReadIsCurrent(2, 3), false)
+    compare(Model.controlReadIsCurrent(0, 3), false)
+    compare(Model.controlReadIsCurrent(0, 0), false)
+  }
+
+  // A factory reset asked while the last read failed or is stopping stays
+  // pending, answers "pending" over IPC, and retries the read even closed.
+  function test_factory_reset_waits_for_the_next_successful_read() {
+    compare(Model.resetAnswer(true, false, "ready"), "ok")
+    compare(Model.resetAnswer(false, true, "ready"), "pending")
+    compare(Model.resetAnswer(true, true, "ready"), "pending")
+    compare(Model.resetAnswer(false, false, "missing"), "missing")
+    compare(Model.startsControlRead(false, false, false, true, true), true)
+    compare(Model.startsControlRead(false, false, false, true, false), false)
+    // A stopped read leaves the controls unknown, so a closed panel reads again.
+    compare(Model.startsControlRead(false, false, false, false, false), true)
+  }
+
+  // A stalled control read is shown like an existing failed read, not as a
+  // panel that keeps loading: same notice, controls locked.
+  function test_stalled_control_read_reuses_the_failed_read_notice() {
+    var view = Model.availability("error", Model.decodeStatus(factoryStatus))
+    compare(view.controls, false)
+    compare(view.notice, "The camera did not answer the command.")
   }
 
   // Excerpt of `v4l2-ctl -d /dev/video2 --list-ctrls` on 22/10.

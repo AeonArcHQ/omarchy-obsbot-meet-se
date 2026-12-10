@@ -10,7 +10,7 @@ Model.js builds every packet and decodes every status block.
   obsbot-xu set <hex>     {"ok": true, "device": ..., "status": "<120 hex>"}
 
 Failures print {"ok": false, "error": <code>} with code one of: missing,
-access-denied, disconnected, invalid-packet, io.
+access-denied, disconnected, invalid-packet, io, timeout.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import sys
 from pathlib import Path
 from typing import Optional
@@ -30,6 +31,9 @@ USB_PRODUCT_ID = "fefe"
 XU_UNIT = 2
 XU_SELECTOR = 6
 PACKET_SIZE = 60
+# A camera that stopped answering can block the XU ioctl; give up at this many
+# seconds so Service.qml does not have to wait for the process to exit.
+XU_TIMEOUT = 3.0
 
 UVC_SET_CUR = 0x01
 UVC_GET_CUR = 0x81
@@ -84,20 +88,41 @@ def error_code(error: OSError) -> str:
     return "io"
 
 
-def query(device: str, request: int, payload: bytes = b"") -> bytes:
+class QueryTimeout(Exception):
+    pass
+
+
+def _raise_timeout(signum, frame):
+    raise QueryTimeout()
+
+
+def query(device: str, request: int, payload: bytes = b"",
+          timeout: float = XU_TIMEOUT) -> bytes:
     buffer = (ctypes.c_uint8 * PACKET_SIZE)(*payload)
     message = XuQuery(XU_UNIT, XU_SELECTOR, request, PACKET_SIZE,
                       ctypes.cast(buffer, ctypes.c_void_p))
+    previous_handler = signal.signal(signal.SIGALRM, _raise_timeout)
+    signal.setitimer(signal.ITIMER_REAL, timeout)
+    fd = None
     try:
-        fd = os.open(device, os.O_RDWR)
-    except OSError as error:
-        raise TransportError(error_code(error)) from error
-    try:
-        fcntl.ioctl(fd, UVCIOC_CTRL_QUERY, message)
-    except OSError as error:
-        raise TransportError(error_code(error)) from error
+        try:
+            fd = os.open(device, os.O_RDWR)
+        except OSError as error:
+            raise TransportError(error_code(error)) from error
+        try:
+            fcntl.ioctl(fd, UVCIOC_CTRL_QUERY, message)
+        except OSError as error:
+            raise TransportError(error_code(error)) from error
+    except QueryTimeout as error:
+        raise TransportError("timeout") from error
     finally:
-        os.close(fd)
+        # Disarm before closing so a late SIGALRM cannot skip os.close(fd).
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        try:
+            if fd is not None:
+                os.close(fd)
+        finally:
+            signal.signal(signal.SIGALRM, previous_handler)
     return bytes(buffer)
 
 
