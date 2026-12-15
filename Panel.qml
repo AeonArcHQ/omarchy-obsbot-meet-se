@@ -1,7 +1,6 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtMultimedia
-import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -73,7 +72,7 @@ Panel {
     active: root.opened
   }
 
-  IpcHandler {
+  Commons.ShellIpc {
     target: root.ipcTarget
     function open(): void { root.open() }
     function close(): void { root.close() }
@@ -307,20 +306,20 @@ Panel {
     }
   }
 
+  component MediaDevicesProbe: Item {
+    readonly property var videoInputs: devices.videoInputs
+    MediaDevices { id: devices }
+    // An idle Camera pulls in the FFmpeg backend ahead of time.
+    Camera { active: false }
+  }
+
   // The first Camera loads Qt Multimedia's FFmpeg backend, which froze the
   // shell for ~2 s on the first open. Load it
   // once, shortly after the shell starts, and keep it.
   Loader {
     id: mediaDevicesLoader
     active: false
-    sourceComponent: Component {
-      Item {
-        readonly property var videoInputs: devices.videoInputs
-        MediaDevices { id: devices }
-        // An idle Camera pulls in the FFmpeg backend ahead of time.
-        Camera { active: false }
-      }
-    }
+    sourceComponent: Component { MediaDevicesProbe {} }
   }
   Timer {
     interval: 4000
@@ -336,8 +335,9 @@ Panel {
       property string cameraError: ""
 
       readonly property var matchedDevice: {
-        var inputs = mediaDevicesLoader.item ? mediaDevicesLoader.item.videoInputs : []
-        for (var i = 0; i < inputs.length; i++) {
+        const probe = mediaDevicesLoader.item as MediaDevicesProbe
+        const inputs = probe !== null ? probe.videoInputs : []
+        for (let i = 0; i < inputs.length; i++) {
           if (String(inputs[i].id) === camera.device) return inputs[i]
         }
         return null
@@ -372,9 +372,9 @@ Panel {
         onActiveChanged: if (previewCamera.active) previewHost.applyFormat()
         onErrorOccurred: function(error, errorString) { previewHost.cameraError = errorString }
       }
-      CaptureSession { camera: previewCamera; videoOutput: videoOutput }
+      CaptureSession { camera: previewCamera; videoOutput: previewOutput }
       VideoOutput {
-        id: videoOutput
+        id: previewOutput
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectFit
       }
@@ -388,6 +388,7 @@ Panel {
 
   // A titled block, laid out like the sections of omarchy.monitor.
   component Section: Column {
+    id: section
     property string title: ""
     property string note: ""
     default property alias rows: body.data
@@ -398,11 +399,11 @@ Panel {
     opacity: enabled ? 1 : root.lockedOpacity
 
     PanelSeparator { width: parent.width; foreground: root.fg }
-    PanelSectionHeader { text: parent.title; foreground: root.fg; fontFamily: root.fontFamily }
+    PanelSectionHeader { text: section.title; foreground: root.fg; fontFamily: root.fontFamily }
     Text {
       width: parent.width
-      visible: parent.note !== ""
-      text: parent.note
+      visible: section.note !== ""
+      text: section.note
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption

@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "Model.js" as Model
@@ -27,7 +26,7 @@ Item {
 
   readonly property var micNode: {
     var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
-    for (var i = 0; i < nodes.length; i++) {
+    for (let i = 0; i < nodes.length; i++) {
       if (nodes[i] && Model.isCameraMic(nodes[i].name)) return nodes[i]
     }
     return null
@@ -221,7 +220,7 @@ Item {
     if (Model.startsControlRead(root._readingControls, root._writing(), false,
         root._controlsKnown, root._resetPending)) root.readControls()
     if (result.status !== undefined) {
-      var decoded = Model.decodeStatus(result.status)
+      const decoded = Model.decodeStatus(result.status)
       if (decoded === null) {
         root.connection = "error"
         return
