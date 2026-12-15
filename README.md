@@ -54,7 +54,8 @@ removing, if you want.
 tests/check.sh
 ```
 
-Runs the `obsbot-xu` unittest, the `Model.js` qmltestrunner and
+Runs the `obsbot-xu` unittest, the strict qmllint check (skipped where the
+Omarchy shell is not installed), the `Model.js` qmltestrunner and
 `omarchy plugin validate`. To run it before every commit:
 `git config core.hooksPath .githooks`.
 

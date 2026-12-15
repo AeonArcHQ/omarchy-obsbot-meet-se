@@ -38,8 +38,8 @@ TestCase {
 
   function test_controls_are_locked_until_the_camera_answers() {
     var states = ["starting", "missing", "access-denied", "disconnected", "reconnecting", "error"]
-    for (var i = 0; i < states.length; i++) {
-      var view = Model.availability(states[i], null)
+    for (let i = 0; i < states.length; i++) {
+      const view = Model.availability(states[i], null)
       compare(view.controls, false, states[i])
       verify(view.notice.length > 0, states[i])
     }
